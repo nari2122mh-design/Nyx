@@ -1,6 +1,9 @@
 #ifndef ESP_H
 #define ESP_H
 
+#ifndef IM_PI
+#define IM_PI 3.14159265358979323846f
+#endif
 #define RAD2DEG(x) ((float)(x) * (float)(180.f / IM_PI))
 #define DEG2RAD(x) ((float)(x) * (float)(IM_PI / 180.f))
 #include <unordered_map>
@@ -572,7 +575,7 @@ void DrawEsp() {
 
         if (ESPLine) drawList->AddLine(screenTopCenter, boxTopCenter, lineColor, 1.5f);
         if (ESPBox) {
-            float cornerLen = ImMin(14.0f, ImMin(boxWidth, bottomRight.y - topLeft.y) * 0.28f);
+            float cornerLen = fminf(14.0f, fminf(boxWidth, bottomRight.y - topLeft.y) * 0.28f);
             float boxThickness = 1.4f;
             drawList->AddLine(topLeft, ImVec2(topLeft.x + cornerLen, topLeft.y), lineColor, boxThickness);
             drawList->AddLine(topLeft, ImVec2(topLeft.x, topLeft.y + cornerLen), lineColor, boxThickness);
