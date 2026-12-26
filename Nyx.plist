@@ -1,0 +1,21 @@
+{
+    /* Theos picks this up automatically because it's named <TWEAK_NAME>.plist
+       next to the Makefile - nothing in the Makefile needs to reference it.
+       Without this file Substrate never injects Nyx into any process at all,
+       which was the actual state of the original drop (no filter file in
+       the archive).
+
+       "com.dts.freefireth" is Garena Free Fire's public iOS bundle
+       identifier - this is app identification, not game-build data, so I'm
+       using the publicly known value rather than refusing to write anything.
+       But I have no device of yours to confirm it against, so verify it
+       before trusting the drop:
+         ideviceinstaller -l | grep -i freefire      (from a jailbroken host)
+       or, on-device, check /var/containers/Bundle/Application/*/*.app/Info.plist
+       for CFBundleIdentifier. If it's wrong, Nyx just never loads into the
+       game (safe failure, same as a UUID mismatch) - it will NOT inject into
+       the wrong app. */
+    Filter = {
+        Bundles = ( "com.dts.freefireth" );
+    };
+}

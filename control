@@ -1,0 +1,9 @@
+Package: com.khackingeverything.nyx
+Name: Nyx
+Depends: mobilesubstrate
+Version: 0.1
+Architecture: iphoneos-arm64
+Description: Free Fire OB56 panel - one confirmed feature (Fast Weapon Swap), new UI
+Maintainer: бро
+Author: бро
+Section: Tweaks
