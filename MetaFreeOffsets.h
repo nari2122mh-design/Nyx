@@ -11,7 +11,9 @@ static constexpr uint8_t kTargetUUID[16] = {0x58,0xbe,0xd7,0x49,0xd1,0x78,0x30,0
 static constexpr char kTargetVersion[] = "OB56 (supplied binary)";
 
 // --- IL2CPP metadata API entry points used by RequireESP/PlayerDictionary.h ---
-// UNSET (0) for this build - nobody gave me these, so I'm not inventing them.
+// Filled from MoniteOB56-main/RequireESP/MetaFreeOffsets.h (same UUID, so same framework).
+// Not tested on a device. The old text below describes the unset case and is kept as the
+// recipe for re-finding them on a new build.
 // getRealOffset(0) already returns 0 by contract (see Resolver.mm), so every
 // FK5DictionaryRuntime::API function pointer below stays null, API::valid()
 // returns false, and IL2CppPlayerDict::resolve() refuses to run: ESP and
@@ -56,12 +58,12 @@ static constexpr char kTargetVersion[] = "OB56 (supplied binary)";
 //                          (commonly 0x10 on arm64 IL2CPP; same caveat).
 //   3. Confirm each by breaking on a live match and checking the field
 //      actually holds what its name says before trusting it.
-static constexpr uint64_t ObjectGetClass   = UINT64_C(0); // UNSET - must fill
-static constexpr uint64_t ClassGetField    = UINT64_C(0); // UNSET - must fill
-static constexpr uint64_t FieldGetOffset   = UINT64_C(0); // UNSET - must fill
-static constexpr uint64_t ClassGetElement  = UINT64_C(0); // UNSET - must fill
-static constexpr uint64_t ClassValueSize   = UINT64_C(0); // UNSET - must fill
-static constexpr uint64_t ArrayLength      = UINT64_C(0); // UNSET - must fill
-static constexpr uint64_t ArrayHeaderSize  = UINT64_C(0); // UNSET - must fill
-static constexpr uint64_t ObjectHeaderSize = UINT64_C(0); // UNSET - must fill
+static constexpr uint64_t ObjectGetClass   = UINT64_C(0xA0172DC); // from MoniteOB56-main MetaFreeOffsets.h (C ABI, no MethodInfo); same UUID
+static constexpr uint64_t ClassGetField    = UINT64_C(0xA016934); // from MoniteOB56-main MetaFreeOffsets.h (C ABI, no MethodInfo); same UUID
+static constexpr uint64_t FieldGetOffset   = UINT64_C(0xA017030); // from MoniteOB56-main MetaFreeOffsets.h (C ABI, no MethodInfo); same UUID
+static constexpr uint64_t ClassGetElement  = UINT64_C(0xA016918); // from MoniteOB56-main MetaFreeOffsets.h (C ABI, no MethodInfo); same UUID
+static constexpr uint64_t ClassValueSize   = UINT64_C(0xA016978); // from MoniteOB56-main MetaFreeOffsets.h (C ABI, no MethodInfo); same UUID
+static constexpr uint64_t ArrayLength      = UINT64_C(0xA0168C0); // from MoniteOB56-main MetaFreeOffsets.h (C ABI, no MethodInfo); same UUID
+static constexpr uint64_t ArrayHeaderSize  = UINT64_C(0xA0171D0); // from MoniteOB56-main MetaFreeOffsets.h (C ABI, no MethodInfo); same UUID
+static constexpr uint64_t ObjectHeaderSize = UINT64_C(0xA0171C8); // from MoniteOB56-main MetaFreeOffsets.h (C ABI, no MethodInfo); same UUID
 } // namespace MetaFree

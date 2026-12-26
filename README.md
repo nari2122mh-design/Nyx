@@ -121,7 +121,7 @@ still ships the filter plist.
    58BED749-D178-303A-A66E-5B9B513B92BC (same check MoniteOB56 used).
 2. Confirm `Nyx.plist`'s bundle ID is actually Free Fire's on your install
    (see the comment in that file) - if wrong, the tweak won't inject at all.
-3. In a custom-room / training match, triple-tap with 3 fingers twice fast,
+3. In a custom-room / training match, tap the "N" button on the left edge,
    confirm the panel opens with the new sidebar layout and each tab switches.
 4. Tap Fast Weapon Swap once while alive in a match, confirm no crash and
    that it doesn't log "no local player yet".
@@ -131,3 +131,24 @@ still ships the filter plist.
 6. Watch Console.app / device logs for "[Nyx] no local player yet" - that
    means `CurrentMatch`/`GetLocalPlayer` resolved to null because you're not
    in a match, not that the build is wrong.
+
+## Offsets (updated)
+`Offsets.hpp` tags every entry: `[V Ln]` = line n of new1.txt, `[M]` = present in
+MoniteOB56-main `reports/ob56_mapping.json` (same framework sha256 and UUID).
+Both reports agree on every shared RVA except the key `GetLocalPlayer`: new1.txt
+says UIHudDetectorController.GetLocalPlayer (0x34CE240), the JSON says
+GameFacade.CurrentLocalPlayer (0x5DB83E4, static). The latter is used because
+`OB56::call` passes no `this`; the former is kept as `GetLocalPlayer_UIHud`.
+`Transform_GetPosition` is `get_position_Injected` (0x8DA9FA0); `Physics_Raycast`
+(0x696008C) was added, unused. The 8 `MetaFree::*` IL2CPP C-API RVAs are now
+filled from MoniteOB56-main (identical `PlayerDictionary.h`); untested on a device.
+
+## Changes in this drop
+- Panel opens from a floating "N" button on the left edge (`NyxToggleButton.mm`,
+  draggable vertically, touches elsewhere pass through to the game). The old
+  3-finger double-tap hook (`SendEventHook.*`) is removed.
+- ESP colour: blue for every enemy (box, line, name underline, skeleton), red
+  while the enemy is knocked down (`get_IsDieing`). Colours live in
+  `colorVisible` / `colorKnocked` at the top of `RequireESP/Esp.h`. The old green
+  highlight on the aimbot target is gone, since it would break the blue rule.
+- Not built or run here.

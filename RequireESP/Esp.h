@@ -115,8 +115,9 @@ float AutoFireDelay = 80.0f;
 float AutoFirePosX = 82.0f;
 float AutoFirePosY = 62.0f;
 float AutoFireRadius = 60.0f;
-float colorVisible[4]   = { 0.8f, 0.498f, 1.0f, 1.0f };  // Roxo claro
-float colorInvisible[4] = { 0.8f, 0.498f, 1.0f, 1.0f };  // Mesmo roxo claro
+float colorVisible[4]   = { 0.0f, 0.55f, 1.0f, 1.0f };  // ESP blue (RGBA, 0..1)
+float colorInvisible[4] = { 0.0f, 0.55f, 1.0f, 1.0f };  // same blue (visibility does not change the colour)
+float colorKnocked[4]   = { 1.0f, 0.0f, 0.0f, 1.0f };   // red while the enemy is knocked down (get_IsDieing)
 
 void* get_main() {
     return OB56::call<void*>(Offsets::get_main);
@@ -571,7 +572,9 @@ void DrawEsp() {
 
         ImVec2 screenTopCenter(screenWidth / 2.0f, 0.0f);
         ImVec2 boxTopCenter((topLeft.x + bottomRight.x) / 2.0f, topLeft.y);
-        ImColor lineColor = (targetEnemy && targetEnemy == player && IsVisible(player)) ? ImColor(0, 255, 0) : ImColor(255, 255, 255);
+        // One colour per enemy for line, box, name underline and skeleton: blue, red once knocked.
+        const float* espRGBA = get_IsDieing(player) ? colorKnocked : colorVisible;
+        const ImColor lineColor(espRGBA[0], espRGBA[1], espRGBA[2], espRGBA[3]);
 
         if (ESPLine) drawList->AddLine(screenTopCenter, boxTopCenter, lineColor, 1.5f);
         if (ESPBox) {
@@ -652,13 +655,7 @@ void DrawEsp() {
 
                 drawList->AddConvexPolyFilled(points, 6, ImColor(6, 9, 14, 255));
 
-                ImColor lineCol = ImColor(1.0f, 0.5f, 1.0f, 1.0f);
-                if (panelAccentColor) {
-                    CGFloat r, g, b, a;
-                    if ([panelAccentColor getRed:&r green:&g blue:&b alpha:&a]) {
-                        lineCol = ImColor((float)r, (float)g, (float)b, (float)a);
-                    }
-                }
+                const ImColor lineCol = lineColor;
 
                 drawList->AddLine(ImVec2(bgMin.x, bgMax.y), ImVec2(bgMax.x - cutSize, bgMax.y), lineCol, 1.0f);
                 drawList->AddLine(ImVec2(bgMax.x - cutSize, bgMax.y), ImVec2(bgMax.x, bgMax.y - cutSize), lineCol, 1.0f);
@@ -694,10 +691,7 @@ void DrawEsp() {
                 Vector3 leftToe = GetLeftToePosition(player);
                 Vector3 rightToe = GetRightToePosition(player);
 
-                CGFloat r = 1, g = 1, b = 1, a = 1;
-                if (panelAccentColor && [panelAccentColor getRed:&r green:&g blue:&b alpha:&a]) {
-                }
-                ImColor skeletonColor = ImColor((float)r, (float)g, (float)b, (float)a);
+                const ImColor skeletonColor = lineColor;
 
                 ImVec2 screenHead = world2screen_i(head);
                 ImVec2 screenNeck = world2screen_i(neck);
