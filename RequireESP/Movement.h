@@ -45,7 +45,7 @@ static void APICCTTeleport(void* player, Vector3 pos) {
 }
 
 // "Set Mark" button.
-inline void SetTeleportMark() {
+void SetTeleportMark() {
     void* localPlayer = GetLocalPlayer(Curent_Match());
     if (!localPlayer) { hasTeleportMark = false; return; }
     teleportMark = GetPlayerLocation(localPlayer);
@@ -54,7 +54,7 @@ inline void SetTeleportMark() {
 
 // "Go to Mark" button. Returns false (nothing done) if there's no local
 // player right now or no mark was ever set.
-inline bool GoToTeleportMark() {
+bool GoToTeleportMark() {
     if (!hasTeleportMark) return false;
     void* localPlayer = GetLocalPlayer(Curent_Match());
     if (!localPlayer) return false;
@@ -64,7 +64,7 @@ inline bool GoToTeleportMark() {
 
 // Called once per rendered frame from RenderView.mm, same place AimbotRun()
 // is called from.
-inline void MovementTick(float dt) {
+void MovementTick(float dt) {
     void* localPlayer = GetLocalPlayer(Curent_Match());
     if (!localPlayer) return;
 
