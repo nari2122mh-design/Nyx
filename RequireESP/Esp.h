@@ -1,9 +1,20 @@
 #ifndef ESP_H
 #define ESP_H
 
+#ifndef IM_PI
+#define IM_PI 3.14159265358979323846f
+#endif
 #define RAD2DEG(x) ((float)(x) * (float)(180.f / IM_PI))
 #define DEG2RAD(x) ((float)(x) * (float)(IM_PI / 180.f))
 #include <unordered_map>
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <cfloat>
+#include <math.h>
+#include <string>
+#include <vector>
 
 #include "globals.h"
 #include "Offsets.hpp"

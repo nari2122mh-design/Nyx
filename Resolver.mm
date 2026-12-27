@@ -5,6 +5,7 @@
 #include "MetaFreeOffsets.h"
 #include <mach-o/loader.h>
 #include <mach-o/dyld.h>
+#include <mach/mach.h>
 #include <cstring>
 #include <mutex>
 #include <chrono>

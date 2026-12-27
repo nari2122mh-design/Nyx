@@ -6,6 +6,7 @@
 // globals/functions, so including them from a second translation unit gives
 // duplicate symbols at link time.
 #import "Panel.h"
+#include <math.h>
 #include "Offsets.hpp"
 #include "ManagedCall.h"
 #include "RequireESP/Vector3.h"
