@@ -23,6 +23,7 @@ bool lastSearchFailed = false;
 std::chrono::steady_clock::time_point lastSearchAt{};
 constexpr std::chrono::milliseconds kRetryBackoff{250};
 bool findTarget(Image& result) {
+    // Pass 1: exact UUID match (safe).
     for (uint32_t i=0;i<_dyld_image_count();++i) {
         const auto* h=reinterpret_cast<const mach_header_64*>(_dyld_get_image_header(i));
         if (!h || h->magic!=MH_MAGIC_64 || h->cputype!=CPU_TYPE_ARM64 || h->sizeofcmds>1048576) continue;
@@ -38,6 +39,18 @@ bool findTarget(Image& result) {
             }
             cmd+=lc->cmdsize;
         }
+    }
+    // Pass 2: fallback by image name (UnityFramework). Helps when build UUID differs
+    // but offsets may still be compatible; less safe than UUID match.
+    for (uint32_t i=0;i<_dyld_image_count();++i) {
+        const char* name = _dyld_get_image_name(i);
+        if (!name) continue;
+        const char* base = strrchr(name, '/');
+        base = base ? base + 1 : name;
+        if (strstr(base, "UnityFramework") == nullptr) continue;
+        const auto* h=reinterpret_cast<const mach_header_64*>(_dyld_get_image_header(i));
+        if (!h || h->magic!=MH_MAGIC_64 || h->cputype!=CPU_TYPE_ARM64 || h->sizeofcmds>1048576) continue;
+        result={h,_dyld_get_image_vmaddr_slide(i)}; return true;
     }
     return false;
 }
