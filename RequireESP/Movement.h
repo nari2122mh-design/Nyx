@@ -113,23 +113,30 @@ void MovementTick(float dt) {
     }
 
     // --- Fly --------------------------------------------------------------
-    // RIOS-style fly adapted to Nyx: move in camera forward direction + optional
-    // vertical control, using APICCTMove (no transform SetPosition offset in Nyx).
-    // No hook touches UpdateVelocity or gravity here - this just nudges position
-    // every frame, so expect it to fight the game's own gravity/ground-snap.
-    // UNCALIBRATED.
+    // RIOS-style fly adapted to Nyx: camera-forward glide + vertical control.
+    // Uses APICCTTeleport (position set) instead of APICCTMove nudge for stronger
+    // effect (closer to RIOS RunFly which uses Transform SetPosition).
+    // No hook touches UpdateVelocity or gravity here, so it can still fight game
+    // sync/anti-cheat. UNCALIBRATED.
     if (FlyMode) {
-        Vector3 camForward = GetForward(Component_GetTransform(Camera_main()));
-        Vector3 flat = Vector3(camForward.x, 0.0f, camForward.z);
-        float len = sqrtf(flat.x * flat.x + flat.z * flat.z);
-        Vector3 delta(0.0f, 0.0f, 0.0f);
-        if (len > 0.0001f) {
-            flat = flat / len;
-            delta = flat * (FlySpeed * dt); // forward glide
-        }
-        delta.y += (float)FlyDirection * (FlySpeed * dt); // Up/Down
-        if (delta.x != 0.0f || delta.y != 0.0f || delta.z != 0.0f) {
-            APICCTMove(localPlayer, delta);
+        void* localTF = Component_GetTransform(localPlayer);
+        if (localTF) {
+            Vector3 cur = get_position(localTF);
+            Vector3 camForward = GetForward(Component_GetTransform(Camera_main()));
+            Vector3 flat(camForward.x, 0.0f, camForward.z);
+            float len = sqrtf(flat.x * flat.x + flat.z * flat.z);
+            Vector3 next = cur;
+            if (len > 0.0001f) {
+                flat = flat / len;
+                next.x += flat.x * (FlySpeed * dt);
+                next.z += flat.z * (FlySpeed * dt);
+            }
+            if (FlyDirection != 0) {
+                next.y += (float)FlyDirection * (FlySpeed * dt);
+            }
+            if (next.x != cur.x || next.y != cur.y || next.z != cur.z) {
+                APICCTTeleport(localPlayer, next);
+            }
         }
     }
 }
