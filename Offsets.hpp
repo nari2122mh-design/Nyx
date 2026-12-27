@@ -11,6 +11,13 @@
 //           the same framework, sha256 bc4285f3...03be6, via metadata tokens) but not in new1.txt.
 //           Name/signature confirmed by metadata; never tested on a device.
 //   [U]     unverified: in neither report.
+//   [D Lxxxxxxx] dump-confirmed: present at that line of the user's dump.txt
+//           (a Il2CppDumper-style dump.cs of this same OB56 build - 7 of the
+//           [V]/[M] entries above matched it exactly by RVA+signature when
+//           cross-checked). dump.txt has no module UUID of its own, so this
+//           confirms the RVA exists with this name/signature in that dump,
+//           not that the dump is this exact device's binary - getRealOffset()
+//           still re-validates the live UUID before any of these are used.
 //
 // Duplicated names (Camera_main, Component_GetTransform, get_isLocalTeam) are
 // aliases of the primary entry so the two copies can never drift apart again.
@@ -77,6 +84,14 @@ struct Offsets {
     static constexpr uintptr_t LeftForeArmTF           = 0x5B1B580; // [V L26] Player.get_LeftForeArmTF
     static constexpr uintptr_t RightForeArmTF          = 0x5B1B684; // [V L27] Player.get_RightForeArmTF
 
+    // ---- Player: movement (Music tab: Speed / Back Jump / Fly / Telemark) -
+    // Both APICCT* entries are COW.GamePlay.Player's private explicit
+    // implementation of IPhysicalCharacter - calling by RVA with `player` as
+    // `this` works the same as any other instance method regardless of the
+    // C# visibility/interface wrapping.
+    static constexpr uintptr_t Player_APICCTMove       = 0x5B1137C; // [D L1339917] Player.IPhysicalCharacter.APICCTMove(Vector3); slot 82
+    static constexpr uintptr_t Player_APICCTTeleport   = 0x5B11408; // [D L1339920] Player.IPhysicalCharacter.APICCTTeleport(Vector3); slot 83
+
     // ---- Guest (declared, not used by any source file) -------------------
     static constexpr uintptr_t GuestManager            = 0x7333464; // [M] GarenaMSDKMgr.get_Instance (static)
     static constexpr uintptr_t ResetGuest              = 0x7334E68; // [M] GarenaMSDKMgr.ResetGuest (instance)
@@ -86,4 +101,11 @@ struct Offsets {
     static constexpr uintptr_t CameraMain              = 0x460;     // [M] Player.MainCameraTransform (Transform), offset registered in metadata
     static constexpr uintptr_t IsClientBot             = 0x518;     // [M] Player.IsClientBot (bool)
     static constexpr uintptr_t GuestSDKBind            = 0x78;      // [M] GarenaMSDKMgr.sdkBind; unused
+
+    // Movement fields (Music tab). Recomputed by the game's own movement
+    // code every tick (not a static config value) - see Movement.h for how
+    // Player_Speed is used without fighting that each frame.
+    static constexpr uintptr_t Player_Speed            = 0x5D8;     // [D L1336651] Player.Speed (float)
+    static constexpr uintptr_t Player_JumpCount        = 0x2D4;     // [D L1336453] Player.JumpCount (int)
+    static constexpr uintptr_t Player_UGCRequestJump   = 0x2D0;     // [D L1336451] Player.UGCRequestJump (bool)
 };

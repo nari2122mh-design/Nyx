@@ -13,7 +13,8 @@
 }
 @end
 
-static const CGFloat kNyxButtonSize = 44.0;
+static const CGFloat kNyxButtonWidth = 74.0;
+static const CGFloat kNyxButtonHeight = 30.0;
 
 @interface NyxToggleVC : UIViewController
 @end
@@ -29,12 +30,16 @@ static const CGFloat kNyxButtonSize = 44.0;
     self.view.backgroundColor = UIColor.clearColor;
 
     _button = [UIButton buttonWithType:UIButtonTypeCustom];
-    [_button setTitle:@"N" forState:UIControlStateNormal];
-    _button.titleLabel.font = [UIFont boldSystemFontOfSize:18];
+    [_button setTitle:@"OUTLAWS" forState:UIControlStateNormal];
+    _button.titleLabel.font = [UIFont boldSystemFontOfSize:12];
+    _button.titleLabel.adjustsFontSizeToFitWidth = YES;
+    _button.titleLabel.minimumScaleFactor = 0.7;
     [_button setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-    _button.backgroundColor = [UIColor colorWithRed:235 / 255.0 green:98 / 255.0 blue:80 / 255.0 alpha:0.85];
-    _button.layer.cornerRadius = 10;
+    _button.backgroundColor = [UIColor colorWithRed:0.57 green:0.49 blue:1.00 alpha:0.92]; // panelAccentColor's RGB
+    _button.layer.cornerRadius = 7;
     _button.layer.maskedCorners = kCALayerMaxXMinYCorner | kCALayerMaxXMaxYCorner; // flat edge against the screen side
+    _button.layer.borderWidth = 1;
+    _button.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.25].CGColor;
     [_button addTarget:self action:@selector(tapped) forControlEvents:UIControlEventTouchUpInside];
     [_button addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(panned:)]];
     [self.view addSubview:_button];
@@ -47,17 +52,17 @@ static const CGFloat kNyxButtonSize = 44.0;
 
 - (void)placeButton {
     UIEdgeInsets inset = self.view.safeAreaInsets;
-    CGFloat top = inset.top, usable = self.view.bounds.size.height - inset.top - inset.bottom - kNyxButtonSize;
+    CGFloat top = inset.top, usable = self.view.bounds.size.height - inset.top - inset.bottom - kNyxButtonHeight;
     if (usable < 0) usable = 0;
     CGFloat y = top + fmin(fmax(_centerYFraction, 0.0), 1.0) * usable;
-    _button.frame = CGRectMake(inset.left, y, kNyxButtonSize, kNyxButtonSize); // left edge, inside the notch inset
+    _button.frame = CGRectMake(inset.left, y, kNyxButtonWidth, kNyxButtonHeight); // left edge, inside the notch inset
 }
 
 - (void)tapped { [NyxPanel toggle]; }
 
 - (void)panned:(UIPanGestureRecognizer *)pan {
     UIEdgeInsets inset = self.view.safeAreaInsets;
-    CGFloat usable = self.view.bounds.size.height - inset.top - inset.bottom - kNyxButtonSize;
+    CGFloat usable = self.view.bounds.size.height - inset.top - inset.bottom - kNyxButtonHeight;
     if (usable <= 0) return;
     CGFloat dy = [pan translationInView:self.view].y;
     [pan setTranslation:CGPointZero inView:self.view];

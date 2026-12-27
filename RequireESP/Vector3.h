@@ -1,7 +1,5 @@
 #pragma once
 #include <cmath>
-#include <string>
-#include <vector>
 struct Quaternion;
 struct Vector3 {
     union {

@@ -10,6 +10,7 @@
 #include "RequireESP/Quaternion.h"
 #include "RequireESP/Monostring.h"
 #include "RequireESP/Esp.h"
+#include "RequireESP/Movement.h"
 
 ImFont* g_espFont = nullptr;
 UIColor* panelAccentColor = nil;
@@ -79,18 +80,17 @@ int ESPNameShadow = 0;
     // a per-frame tick, so it isn't repeated here.
     if (enableESP) DrawEsp();
     if (Aimbot || AutoFire) AimbotRun();
+    MovementTick(io.DeltaTime);
     if (Fov) {
+        // OUTLAWS: one continuous stroked circle instead of 48 rotating dashes.
         ImDrawList *dl = ImGui::GetBackgroundDrawList();
         CGFloat w = UIScreen.mainScreen.bounds.size.width, h = UIScreen.mainScreen.bounds.size.height;
         ImVec2 c(w / 2.f, h / 2.f);
         CGFloat r, g, b, a; [panelAccentColor getRed:&r green:&g blue:&b alpha:&a];
         ImColor col((float)r, (float)g, (float)b, (float)a);
-        float t = ImGui::GetTime() * 0.6f;
-        for (int i = 0; i < 48; ++i) {
-            float a0 = t + i * (6.2831853f / 48.f), a1 = a0 + 0.072f;
-            dl->AddLine(ImVec2(c.x + cosf(a0) * AimbotFOV, c.y + sinf(a0) * AimbotFOV),
-                        ImVec2(c.x + cosf(a1) * AimbotFOV, c.y + sinf(a1) * AimbotFOV), col, 2.f);
-        }
+        ImColor glow((float)r, (float)g, (float)b, (float)a * 0.25f);
+        dl->AddCircle(c, AimbotFOV + 2.0f, glow, 0, 4.0f);
+        dl->AddCircle(c, AimbotFOV, col, 0, 1.6f);
     }
 
     ImGui::Render();

@@ -4,8 +4,6 @@
 #include <string>
 #include <stdexcept>
 #include <sstream>
-#include <cstring>
-#include <utility>
 
 
 #define ASLR_BIAS _dyld_get_image_vmaddr_slide
@@ -38,7 +36,7 @@ struct monoArray {
         return true;
     }
     void copyTo(T *arr) {
-        if (!m_Items) return;
+        if (!CheckObj(m_Items)) return;
         memcpy(arr, m_Items, sizeof(T) * capacity);
     }
     T &operator[](int index) {

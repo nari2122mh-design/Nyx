@@ -3,7 +3,6 @@
 #include <cstddef>
 #include <cstring>
 #include "MetaFreeOffsets.h"
-#include "Resolver.h"
 
 // OB56 uses mscorlib's _entries dictionary. Generic field offsets are not
 // present in static field registration. Ask the matching IL2CPP runtime for

@@ -152,3 +152,12 @@ filled from MoniteOB56-main (identical `PlayerDictionary.h`); untested on a devi
   `colorVisible` / `colorKnocked` at the top of `RequireESP/Esp.h`. The old green
   highlight on the aimbot target is gone, since it would break the blue rule.
 - Not built or run here.
+
+## Panel restyle (this drop)
+- `Panel.mm` only. Leading icons removed from every feature row and from the card caption lines; the sidebar tab icons and the brand mark are kept.
+- New look: flat graphite surfaces, hairline-separated rows, letter-spaced accent captions, 40x24 switches, 4px sliders, tinted outline buttons, accent bar on the selected tab, no neon glow.
+- `NyxToggleRow`/`NyxSliderRow`/`NyxButtonRow`/`NyxSectionCard` lost their first `symbol` argument; all call sites were updated. Bindings to game globals are unchanged.
+- Not compiled here (no Theos/SDK in this environment). Build with `make package FINALPACKAGE=1` and check layout on a device.
+
+## Design C (light, segmented tabs)
+`Panel.mm` now uses design C: light card, brand bar with minimize/close, segmented Visuals/Aimbot/Music control on top, white section cards, accent `#2F6BFF`. The sidebar, account row, footer chip and watermark are gone, and the icon helpers were deleted with them. Card is 560x440 preferred (clamped to the screen). Still not compiled here.

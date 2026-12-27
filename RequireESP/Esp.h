@@ -1,20 +1,9 @@
 #ifndef ESP_H
 #define ESP_H
 
-#ifndef IM_PI
-#define IM_PI 3.14159265358979323846f
-#endif
 #define RAD2DEG(x) ((float)(x) * (float)(180.f / IM_PI))
 #define DEG2RAD(x) ((float)(x) * (float)(IM_PI / 180.f))
 #include <unordered_map>
-#include <algorithm>
-#include <cmath>
-#include <cstdio>
-#include <cstring>
-#include <cfloat>
-#include <math.h>
-#include <string>
-#include <vector>
 
 #include "globals.h"
 #include "Offsets.hpp"
@@ -78,6 +67,13 @@ inline ImColor collerp(ImColor a, ImColor b, float f) { return {a.Value.x + f * 
 bool ESPEnable = false, ESPLine = false, ESPBox = false, ESP2DBox = false, ESP3DBox = false, ESP3DBox2 = false, Fov = false;
 bool ESPCount = false, ESPArrow = false, ESPArrow2 = false, ESPHealth = false, ESPHealth2 = false, ESPName = false;
 bool ESPOutline = false, ESPDistance = false, ESPDistance2 = false, RS = false;
+
+// Music tab ("Wall Hack"): when off, DrawEsp() only draws an enemy if
+// get_IsVisible() (Offsets::get_IsVisible, confirmed against dump.txt) says
+// there is real line of sight - i.e. ESP behaves like a normal box+health
+// readout with no wall bypass. On (default) draws every enemy in range
+// regardless, which is what this ESP already did before this flag existed.
+bool WallHack = true;
 
 // Formato da box (0 = arredondada, 1 = retangular, 2 = com cantos)
 extern int ESPBoxShape;
@@ -450,8 +446,16 @@ Quaternion GetRotationToLocation(Vector3 targetLocation, float y_bias, Vector3 m
     return Quaternion::LookRotation(direction, Vector3::Up());
 }
 
+// OUTLAWS fix: this used to hardcode the `sendToServer` parameter to false.
+// SetAimRotation's own default is true, and the game is networked, so the
+// server almost certainly resolves the shot from whatever aim value it was
+// told - false meant the fake angle never reached it, so Silent Aim changed
+// your local aim but every shot still registered against the real, unaimed
+// angle. UNCONFIRMED on a live build (the dump has no method body to read);
+// if shots still miss after this, that parameter means something else and
+// this needs re-checking by sniffing the call in a debugger.
 static void set_aim(void* player, Quaternion look) {
-    if (player) OB56::call<void>(Offsets::set_aim,player,look,false);
+    if (player) OB56::call<void>(Offsets::set_aim,player,look,true);
 }
 
 void* targetEnemy = nullptr;
@@ -548,6 +552,7 @@ void DrawEsp() {
 
     for (void* player : currentPlayers) {
         if (!player || !get_main() || IsTeammate(player)) continue;
+        if (!WallHack && !IsVisible(player)) continue;
 
         Vector3 headPos3D = GetPlayerLocation(player) + Vector3(0, 1.5f, 0);
         Vector3 footPos3D = GetPlayerLocation(player) + Vector3(0, -0.15f, 0);
@@ -578,59 +583,36 @@ void DrawEsp() {
 
         if (ESPLine) drawList->AddLine(screenTopCenter, boxTopCenter, lineColor, 1.5f);
         if (ESPBox) {
-            float cornerLen = fminf(14.0f, fminf(boxWidth, bottomRight.y - topLeft.y) * 0.28f);
-            float boxThickness = 1.4f;
-            drawList->AddLine(topLeft, ImVec2(topLeft.x + cornerLen, topLeft.y), lineColor, boxThickness);
-            drawList->AddLine(topLeft, ImVec2(topLeft.x, topLeft.y + cornerLen), lineColor, boxThickness);
-            drawList->AddLine(ImVec2(bottomRight.x - cornerLen, topLeft.y), ImVec2(bottomRight.x, topLeft.y), lineColor, boxThickness);
-            drawList->AddLine(ImVec2(bottomRight.x, topLeft.y), ImVec2(bottomRight.x, topLeft.y + cornerLen), lineColor, boxThickness);
-            drawList->AddLine(ImVec2(bottomRight.x - cornerLen, bottomRight.y), bottomRight, lineColor, boxThickness);
-            drawList->AddLine(ImVec2(bottomRight.x, bottomRight.y - cornerLen), bottomRight, lineColor, boxThickness);
-            drawList->AddLine(ImVec2(topLeft.x, bottomRight.y - cornerLen), ImVec2(topLeft.x, bottomRight.y), lineColor, boxThickness);
-            drawList->AddLine(ImVec2(topLeft.x, bottomRight.y), ImVec2(topLeft.x + cornerLen, bottomRight.y), lineColor, boxThickness);
+            // OUTLAWS: full outline instead of corner brackets, plus a cheap glow
+            // (two wider, fainter copies of the same rect drawn underneath).
+            ImVec2 glowMin = topLeft - 2.0f, glowMax = bottomRight + 2.0f;
+            ImColor glowColor(espRGBA[0], espRGBA[1], espRGBA[2], espRGBA[3] * 0.22f);
+            drawList->AddRect(glowMin - 1.0f, glowMax + 1.0f, glowColor, 3.0f, 0, 4.0f);
+            drawList->AddRect(glowMin, glowMax, glowColor, 3.0f, 0, 2.5f);
+            drawList->AddRect(topLeft, bottomRight, lineColor, 3.0f, 0, 1.4f);
         }
 
-        if (get_isLiving(player)) {
+        bool alive = get_isLiving(player);
+        if (alive) {
             int health = get_HP(player);
             int maxhp = get_maxHP(player);
-
-            float boxTopY = topLeft.y;
-            float containerYOffset = 6.0f;
-            float containerY = boxTopY - 5.0f - 10.0f - containerYOffset;
             float boxCenterX = (topLeft.x + bottomRight.x) / 2.0f;
+            float hpFrac = (maxhp > 0) ? (float)health / (float)maxhp : 0.0f;
+            if (hpFrac < 0.0f) hpFrac = 0.0f;
+            if (hpFrac > 1.0f) hpFrac = 1.0f;
+            ImColor healthColor = get_IsDieing(player) ? ImColor(255, 0, 0)
+                : ImColor((int)((1.0f - hpFrac) * 255.0f), (int)(hpFrac * 255.0f), 0, 255);
 
-            ImVec2 HPBarCenter(boxCenterX, containerY);
-            float HPBarWidth = 70.0f;
-            float HPBarHeight = 4.5f;
-            float rounding = HPBarHeight / 2.0f;
-
-            ImVec2 HPBarTopLeft(HPBarCenter.x - HPBarWidth / 2, HPBarCenter.y - HPBarHeight / 2);
-            ImVec2 HPBarBottomRight = HPBarTopLeft;
-            HPBarBottomRight.x += (HPBarWidth * health / maxhp);
-            HPBarBottomRight.y += HPBarHeight;
-
-            ImColor healthColor;
-            if (get_IsDieing(player)) {
-                healthColor = ImColor(255, 0, 0);
-            } else {
-                float hpFrac = (maxhp > 0) ? (float)health / (float)maxhp : 0.0f;
-                if (hpFrac < 0.0f) hpFrac = 0.0f;
-                if (hpFrac > 1.0f) hpFrac = 1.0f;
-                healthColor = ImColor((int)((1.0f - hpFrac) * 255.0f), (int)(hpFrac * 255.0f), 0, 255);
-            }
-
+            // OUTLAWS: vertical bar on the box's left edge instead of a horizontal
+            // one above it - fills bottom-up with the health fraction.
             if (ESPHealth) {
-                drawList->AddRectFilled(ImVec2(HPBarCenter.x - HPBarWidth / 2, HPBarCenter.y - HPBarHeight / 2),
-                                        ImVec2(HPBarCenter.x + HPBarWidth / 2, HPBarCenter.y + HPBarHeight / 2),
-                                        ImColor(0, 0, 0, 110), rounding);
-                drawList->AddRectFilled(HPBarTopLeft, HPBarBottomRight, healthColor, rounding);
-                for (int i = 0; i < 3; ++i) {
-                    float segStart = HPBarTopLeft.x + i * (HPBarWidth / 3.0f);
-                    float segEnd = segStart + (HPBarWidth / 3.0f);
-                    drawList->AddRect(ImVec2(segStart, HPBarTopLeft.y),
-                                      ImVec2(segEnd, HPBarTopLeft.y + HPBarHeight),
-                                      ImColor(0, 0, 0), rounding, ImDrawCornerFlags_All, 0.9f);
-                }
+                float barW = 4.0f;
+                float barX = topLeft.x - 8.0f;
+                float rounding = barW / 2.0f;
+                ImVec2 barTopLeft(barX, topLeft.y), barBottomRight(barX + barW, bottomRight.y);
+                drawList->AddRectFilled(barTopLeft, barBottomRight, ImColor(0, 0, 0, 110), rounding);
+                float filledTop = bottomRight.y - (bottomRight.y - topLeft.y) * hpFrac;
+                drawList->AddRectFilled(ImVec2(barX, filledTop), barBottomRight, healthColor, rounding);
             }
 
             if (ESPName) {
@@ -638,37 +620,17 @@ void DrawEsp() {
                 float fontScale = 0.40f;
                 float textSizeY = ImGui::GetFontSize() * fontScale;
                 ImVec2 textSize = ImGui::CalcTextSize(nickname.c_str()) * fontScale;
-                float nameY = HPBarCenter.y + HPBarHeight / 2 + 3.0f;
-                ImVec2 namePosition(boxCenterX - textSize.x / 2, nameY);
-                ImVec2 bgMin(boxCenterX - HPBarWidth / 2, namePosition.y - 2);
-                ImVec2 bgMax(boxCenterX + HPBarWidth / 2, namePosition.y + textSize.y + 3);
-                float cutSize = 4.0f;
-
-                ImVec2 points[6] = {
-                    ImVec2(bgMin.x + cutSize, bgMin.y),
-                    ImVec2(bgMax.x, bgMin.y),
-                    ImVec2(bgMax.x, bgMax.y - cutSize),
-                    ImVec2(bgMax.x - cutSize, bgMax.y),
-                    ImVec2(bgMin.x, bgMax.y),
-                    ImVec2(bgMin.x, bgMin.y + cutSize)
-                };
-
-                drawList->AddConvexPolyFilled(points, 6, ImColor(6, 9, 14, 255));
-
-                const ImColor lineCol = lineColor;
-
-                drawList->AddLine(ImVec2(bgMin.x, bgMax.y), ImVec2(bgMax.x - cutSize, bgMax.y), lineCol, 1.0f);
-                drawList->AddLine(ImVec2(bgMax.x - cutSize, bgMax.y), ImVec2(bgMax.x, bgMax.y - cutSize), lineCol, 1.0f);
-                drawList->AddText(ImGui::GetFont(), textSizeY, namePosition, ImColor(179, 179, 179, 255), nickname.c_str());
+                ImVec2 namePosition(boxCenterX - textSize.x / 2, bottomRight.y + 4.0f);
+                ImVec2 bgMin(namePosition.x - 4, namePosition.y - 2);
+                ImVec2 bgMax(namePosition.x + textSize.x + 4, namePosition.y + textSize.y + 3);
+                drawList->AddRectFilled(bgMin, bgMax, ImColor(6, 9, 14, 230), 3.0f);
+                drawList->AddText(ImGui::GetFont(), textSizeY, namePosition, ImColor(235, 235, 240, 255), nickname.c_str());
             }
 
             if (ESPDistance) {
                 char distanceText[32];
                 sprintf(distanceText, "%.0f m", distance);
-                ImVec2 distSize = ImGui::CalcTextSize(distanceText) * 0.45f;
-                float distY = HPBarCenter.y - distSize.y - 2.0f;
-                float distX = HPBarCenter.x - HPBarWidth / 2 + 2.0f;
-                ImVec2 distPos(distX, distY);
+                ImVec2 distPos(bottomRight.x + 6.0f, topLeft.y);
 
                 ImColor distColor = (distance <= 10.0f) ? ImColor(255, 0, 0) :
                                     (distance <= 20.0f) ? ImColor(255, 128, 0) :
@@ -871,7 +833,13 @@ void AimbotRun() {
         bool scoped = get_IsSighting(LocalPlayer);
         bool firing = get_IsFiring(LocalPlayer);
 
-        if (Aimbot && SilentAim) {
+        // OUTLAWS: Silent Aim no longer needs the visible Aim Bot toggle on - it
+        // used to be gated behind `Aimbot && SilentAim`, which meant turning the
+        // feature on also forced the visible, smoothed crosshair-snap to run.
+        // The two are mutually exclusive now: Silent Aim (if its own toggle is
+        // on) always wins, since both would otherwise fight over the same
+        // SetAimRotation call every frame.
+        if (SilentAim) {
             bool silentActive = firing && (AimWhen != 2 || scoped);
             if (silentActive) {
                 if (!afSavedValid) { afSavedRot = currentRot; afSavedValid = true; }
@@ -882,6 +850,8 @@ void AimbotRun() {
             }
         } else if (Aimbot && (AimWhen == 0 || (AimWhen == 1 && firing) || (AimWhen == 2 && scoped))) {
             set_aim(LocalPlayer, finalRot);
+            afSavedValid = false;
+        } else {
             afSavedValid = false;
         }
 
