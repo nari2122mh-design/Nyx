@@ -457,16 +457,16 @@ Quaternion GetRotationToLocation(Vector3 targetLocation, float y_bias, Vector3 m
     return Quaternion::LookRotation(direction, Vector3::Up());
 }
 
-// OUTLAWS fix: this used to hardcode the `sendToServer` parameter to false.
-// SetAimRotation's own default is true, and the game is networked, so the
-// server almost certainly resolves the shot from whatever aim value it was
-// told - false meant the fake angle never reached it, so Silent Aim changed
-// your local aim but every shot still registered against the real, unaimed
-// angle. UNCONFIRMED on a live build (the dump has no method body to read);
-// if shots still miss after this, that parameter means something else and
-// this needs re-checking by sniffing the call in a debugger.
+// Back to `false`, as in the original MoniteOB56 project this was ported
+// from: with `true` (OUTLAWS change) the local aim visibly sticks to the
+// target's head like a normal aimbot - the exact thing Silent Aim is meant
+// to avoid. `false` is the original project's setting, so the fake angle
+// goes into the firing direction without rotating the visible aim. If
+// shots stop registering entirely with `false`, its meaning is the opposite
+// of this (server never told) and `true` + restore-after-shot is the
+// fallback - that needs a live test either way, the dump has no body.
 static void set_aim(void* player, Quaternion look) {
-    if (player) OB56::call<void>(Offsets::set_aim,player,look,true);
+    if (player) OB56::call<void>(Offsets::set_aim,player,look,false);
 }
 
 void* targetEnemy = nullptr;
@@ -851,15 +851,16 @@ void AimbotRun() {
         // on) always wins, since both would otherwise fight over the same
         // SetAimRotation call every frame.
         if (SilentAim) {
-            // Apply the fake angle as soon as a target is locked, NOT only
-            // while firing: the applied rotation needs time to reach the
-            // server / for the character to turn before the first bullet
-            // leaves. Gating on `firing` made side targets miss the head -
-            // the yaw delta is large there, so the shot was already gone
-            // before the angle arrived (and every tap re-started the turn
-            // because the real angle was restored between bursts).
-            bool silentReady = (AimWhen != 2 || scoped);
-            if (silentReady) {
+            // Only while firing (plus MoniteOB56's 3-frame hold afterwards,
+            // to cover tap-shots whose firing flag drops between frames):
+            // the fake angle must be there for the shot, but must NOT stay
+            // applied while merely locked on - holding it is what made the
+            // visible aim stick to the head like a normal aimbot.
+            static int afHoldFrames = 0;
+            if (firing) afHoldFrames = 3;
+            else if (afHoldFrames > 0) afHoldFrames--;
+            bool silentActive = (firing || afHoldFrames > 0) && (AimWhen != 2 || scoped);
+            if (silentActive) {
                 if (!afSavedValid) { afSavedRot = currentRot; afSavedValid = true; }
                 // Snap straight to the target (aimRot), not the smoothed
                 // finalRot (Lerp by AimSpeed, default 0.35): smoothing meant
