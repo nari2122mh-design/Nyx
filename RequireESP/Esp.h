@@ -15,7 +15,15 @@
 #include <math.h>
 #include <string>
 #include <vector>
-#include <dlfcn.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#include <libkern/OSCacheControl.h>
+#include <mach/mach.h>
+#include <pthread.h>
+#ifndef MAP_JIT
+#define MAP_JIT 0x800
+#endif
+extern "C" int pthread_jit_write_protect_np(int);
 
 #include "globals.h"
 #include "Offsets.hpp"
@@ -474,8 +482,8 @@ static void set_aim(void* player, Quaternion look) {
 // Binary analysis: the weapon fire path calls GetAimRotation() and builds
 // the outgoing fire message (UDPClient.Send id 988) from its yaw.
 // Installed lazily - only inside a match, only when Silent Aim is on -
-// never during game load. Links no libsubstrate (MSHookFunction is
-// resolved with dlsym at runtime instead - see installer below)
+// never during game load. Links no libsubstrate: the installer below is
+// a manual trampoline on a MAP_JIT page (see NyxManualHook16).
 // import below): hard-linking it hung the sideloaded app at launch, and
 // a hand-rolled trampoline either cannot allocate RWX memory in this
 // process or races game threads while patching.
@@ -503,24 +511,72 @@ static NyxQuatRaw NyxHookGetAimRotation(void* self, const void* methodInfo) {
     }
     return nyxOrigGetAimRotation(self, methodInfo);
 }
-// Weak import: resolves only if a substrate-compatible layer is already
-// loaded in the process (jailbreak tweak injectors / sideload bundles).
-// No LC_LOAD_DYLIB on libsubstrate, so launch can never hang on a missing
-// library; if it does not resolve, the SetAimRotation fallback is used.
-using NyxMSHookFn = void (*)(void* target, void* replace, void** result);
+// Manual trampoline installer (thread-suspend patch; JIT page for the trampoline).
+static bool NyxManualHook16(uint64_t va, void* hookFn, void** outOrig) {
+    if (!va || !hookFn || !outOrig) return false;
+    long ps = sysconf(_SC_PAGESIZE);
+    if (ps <= 0) ps = 4096;
+    int mapFlags = MAP_PRIVATE | MAP_ANONYMOUS | MAP_JIT;
+    pthread_jit_write_protect_np(0); // JIT page must be writable while we fill it
+    void* tramp = mmap(nullptr, (size_t)ps, PROT_READ | PROT_WRITE | PROT_EXEC, mapFlags, -1, 0);
+    if (tramp == MAP_FAILED) { pthread_jit_write_protect_np(1); return false; }
+    unsigned char* t = static_cast<unsigned char*>(tramp);
+    std::memcpy(t, reinterpret_cast<void*>(va), 16);
+    uint64_t back = va + 16;
+    uint32_t* tw = reinterpret_cast<uint32_t*>(t + 16);
+    tw[0] = 0x58000050; // ldr x16, #8
+    tw[1] = 0xD61F0200; // br x16
+    std::memcpy(t + 24, &back, 8);
+    sys_icache_invalidate(tramp, 32);
+    uintptr_t page = va & ~(uintptr_t)(ps - 1);
+    if (mprotect(reinterpret_cast<void*>(page), (size_t)ps, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) { pthread_jit_write_protect_np(1); return false; }
+    // Freeze every other thread while the entry is patched: the manual
+    // patch raced game threads inside GetAimRotation in the previous
+    // build and crashed on the first shot. No suspension, no patch.
+    thread_act_array_t threads = nullptr;
+    mach_msg_type_number_t threadCount = 0;
+    mach_port_t selfThread = mach_thread_self();
+    bool suspended = (task_threads(mach_task_self(), &threads, &threadCount) == KERN_SUCCESS);
+    thread_act_t* suspendedList = nullptr;
+    mach_msg_type_number_t suspendedCount = 0;
+    if (suspended) {
+        suspendedList = new thread_act_t[threadCount];
+        for (mach_msg_type_number_t i = 0; i < threadCount; i++) {
+            if (threads[i] == selfThread) continue;
+            if (thread_suspend(threads[i]) == KERN_SUCCESS) suspendedList[suspendedCount++] = threads[i];
+        }
+    }
+    unsigned char* dst = reinterpret_cast<unsigned char*>(va);
+    uint64_t hookAddr = reinterpret_cast<uint64_t>(hookFn);
+    std::memcpy(dst + 8, &hookAddr, 8);
+    uint32_t patch[2] = {0x58000050, 0xD61F0200};
+    std::memcpy(dst, patch, 8);
+    sys_icache_invalidate(reinterpret_cast<void*>(va), 16);
+    if (suspended) {
+        for (mach_msg_type_number_t i = 0; i < suspendedCount; i++) {
+            thread_resume(suspendedList[i]);
+            mach_port_deallocate(mach_task_self(), suspendedList[i]);
+        }
+        delete[] suspendedList;
+        for (mach_msg_type_number_t i = 0; i < threadCount; i++) mach_port_deallocate(mach_task_self(), threads[i]);
+        vm_deallocate(mach_task_self(), reinterpret_cast<vm_address_t>(threads), threadCount * sizeof(thread_act_t));
+        mach_port_deallocate(mach_task_self(), selfThread);
+    }
+    mprotect(reinterpret_cast<void*>(page), (size_t)ps, PROT_READ | PROT_EXEC);
+    pthread_jit_write_protect_np(1);
+    *outOrig = tramp;
+    return true;
+}
 static void NyxTryInstallSilentHook() {
     if (nyxSilentHookInstalled) return;
-    // Resolved at runtime, not linked: no libsubstrate LC_LOAD_DYLIB, so
-    // launch can never hang on a missing library in a sideloaded app.
-    // (Mach-O weak_import did not link either - undefined symbol error.)
-    static NyxMSHookFn msHook = reinterpret_cast<NyxMSHookFn>(dlsym(RTLD_DEFAULT, "MSHookFunction"));
-    if (!msHook) return;
     uint64_t addr = getRealOffset(Offsets::GetAimRotation);
     if (!addr) return;
     nyxUnitySlide = (uintptr_t)(addr - Offsets::GetAimRotation);
-    msHook(reinterpret_cast<void*>(addr), reinterpret_cast<void*>(NyxHookGetAimRotation),
-           reinterpret_cast<void**>(&nyxOrigGetAimRotation));
-    if (nyxOrigGetAimRotation) nyxSilentHookInstalled = true;
+    void* orig = nullptr;
+    if (NyxManualHook16(addr, reinterpret_cast<void*>(NyxHookGetAimRotation), &orig)) {
+        nyxOrigGetAimRotation = reinterpret_cast<NyxGetAimRotationFn>(orig);
+        nyxSilentHookInstalled = true;
+    }
 }
 
 
@@ -985,7 +1041,7 @@ void AimbotRun() {
 
     if (SilentAim) {
         // On-screen diagnostic so a single device test settles whether the
-        // hook installed at all (MSHookFunction resolvable in this process?)
+        // hook installed at all (manual trampoline succeeded in this process?)
         // Top-left, under where ESP text normally starts.
         const char* hookState = nyxSilentHookInstalled ? "SILENT HOOK ON" : "SILENT HOOK OFF";
         ImU32 hookColor = nyxSilentHookInstalled ? IM_COL32(0, 255, 0, 255) : IM_COL32(255, 0, 0, 255);
