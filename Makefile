@@ -13,6 +13,5 @@ Nyx_FILES = Resolver.mm Panel.mm Loader.mm NyxToggleButton.mm RenderView.mm \
 Nyx_CCFLAGS = -std=c++17 -fno-rtti -Wall -Wno-unused-variable -Wno-unused-function -Wno-deprecated-declarations -fvisibility=hidden -I. -IRequireESP -ILIB
 Nyx_CFLAGS = -fobjc-arc -Wall -Wno-deprecated-declarations -fvisibility=hidden -I. -IRequireESP -ILIB
 Nyx_FRAMEWORKS = UIKit Foundation QuartzCore Metal MetalKit
-Nyx_LIBRARIES = substrate
 
 include $(THEOS_MAKE_PATH)/tweak.mk
