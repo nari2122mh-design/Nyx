@@ -19,6 +19,8 @@
 #include <unistd.h>
 #include <libkern/OSCacheControl.h>
 #include <mach/mach.h>
+#include <mach/mach_vm.h>
+#include <cerrno>
 #include <pthread.h>
 #include <dlfcn.h>
 #ifndef MAP_JIT
@@ -494,6 +496,8 @@ static bool nyxSilentHookInstalled = false;
 static bool g_silentHookActive = false;
 static Quaternion g_silentAimRot;
 static void* g_silentLocalPlayer = nullptr;
+static int nyxHookFailStage = 0; // 1=mmap/vm_allocate tramp, 2=mprotect target, 4=no resolved addr
+static int nyxHookErrno = 0;
 static uintptr_t nyxUnitySlide = 0;
 // Returning the fake angle to EVERY caller is what made the visible gun
 // aim follow the head (animation/model code reads GetAimRotation too).
@@ -522,7 +526,21 @@ static bool NyxManualHook16(uint64_t va, void* hookFn, void** outOrig) {
     int mapFlags = MAP_PRIVATE | MAP_ANONYMOUS | MAP_JIT;
     if (nyxJitProtect) nyxJitProtect(0); // JIT page must be writable while we fill it
     void* tramp = mmap(nullptr, (size_t)ps, PROT_READ | PROT_WRITE | PROT_EXEC, mapFlags, -1, 0);
-    if (tramp == MAP_FAILED) { if (nyxJitProtect) nyxJitProtect(1); return false; }
+    if (tramp == MAP_FAILED) {
+        // Fallback allocation via Mach VM (some sideload environments deny
+        // RWX mmap but allow vm_allocate/vm_protect).
+        mach_vm_address_t vmAddr = 0;
+        if (mach_vm_allocate(mach_task_self(), &vmAddr, (mach_vm_size_t)ps, VM_FLAGS_ANYWHERE) == KERN_SUCCESS &&
+            vm_protect(mach_task_self(), vmAddr, (mach_vm_size_t)ps, FALSE,
+                       VM_PROT_READ | VM_PROT_WRITE | VM_PROT_EXEC) == KERN_SUCCESS) {
+            tramp = reinterpret_cast<void*>(vmAddr);
+        } else {
+            nyxHookFailStage = 1;
+            nyxHookErrno = errno;
+            if (nyxJitProtect) nyxJitProtect(1);
+            return false;
+        }
+    }
     unsigned char* t = static_cast<unsigned char*>(tramp);
     std::memcpy(t, reinterpret_cast<void*>(va), 16);
     uint64_t back = va + 16;
@@ -532,7 +550,7 @@ static bool NyxManualHook16(uint64_t va, void* hookFn, void** outOrig) {
     std::memcpy(t + 24, &back, 8);
     sys_icache_invalidate(tramp, 32);
     uintptr_t page = va & ~(uintptr_t)(ps - 1);
-    if (mprotect(reinterpret_cast<void*>(page), (size_t)ps, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) { if (nyxJitProtect) nyxJitProtect(1); return false; }
+    if (mprotect(reinterpret_cast<void*>(page), (size_t)ps, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) { nyxHookFailStage = 2; nyxHookErrno = errno; if (nyxJitProtect) nyxJitProtect(1); return false; }
     // Freeze every other thread while the entry is patched: the manual
     // patch raced game threads inside GetAimRotation in the previous
     // build and crashed on the first shot. No suspension, no patch.
@@ -573,7 +591,7 @@ static bool NyxManualHook16(uint64_t va, void* hookFn, void** outOrig) {
 static void NyxTryInstallSilentHook() {
     if (nyxSilentHookInstalled) return;
     uint64_t addr = getRealOffset(Offsets::GetAimRotation);
-    if (!addr) return;
+    if (!addr) { nyxHookFailStage = 4; nyxHookErrno = 0; return; }
     nyxUnitySlide = (uintptr_t)(addr - Offsets::GetAimRotation);
     void* orig = nullptr;
     if (NyxManualHook16(addr, reinterpret_cast<void*>(NyxHookGetAimRotation), &orig)) {
@@ -1046,9 +1064,14 @@ void AimbotRun() {
         // On-screen diagnostic so a single device test settles whether the
         // hook installed at all (manual trampoline succeeded in this process?)
         // Top-left, under where ESP text normally starts.
-        const char* hookState = nyxSilentHookInstalled ? "SILENT HOOK ON" : "SILENT HOOK OFF";
+        char hookBuf[64];
+        if (nyxSilentHookInstalled) {
+            std::snprintf(hookBuf, sizeof(hookBuf), "SILENT HOOK ON");
+        } else {
+            std::snprintf(hookBuf, sizeof(hookBuf), "SILENT HOOK OFF s%d e%d", nyxHookFailStage, nyxHookErrno);
+        }
         ImU32 hookColor = nyxSilentHookInstalled ? IM_COL32(0, 255, 0, 255) : IM_COL32(255, 0, 0, 255);
-        drawList->AddText(ImVec2(16, 90), hookColor, hookState);
+        drawList->AddText(ImVec2(16, 90), hookColor, hookBuf);
     }
 }
 
