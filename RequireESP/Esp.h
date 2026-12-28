@@ -20,10 +20,10 @@
 #include <libkern/OSCacheControl.h>
 #include <mach/mach.h>
 #include <pthread.h>
+#include <dlfcn.h>
 #ifndef MAP_JIT
 #define MAP_JIT 0x800
 #endif
-extern "C" int pthread_jit_write_protect_np(int);
 
 #include "globals.h"
 #include "Offsets.hpp"
@@ -516,10 +516,13 @@ static bool NyxManualHook16(uint64_t va, void* hookFn, void** outOrig) {
     if (!va || !hookFn || !outOrig) return false;
     long ps = sysconf(_SC_PAGESIZE);
     if (ps <= 0) ps = 4096;
+    // pthread_jit_write_protect_np is unavailable in the iOS SDK headers;
+    // resolve it at runtime (present on iOS 14+) and use it if found.
+    void (*nyxJitProtect)(int) = reinterpret_cast<void (*)(int)>(dlsym(RTLD_DEFAULT, "pthread_jit_write_protect_np"));
     int mapFlags = MAP_PRIVATE | MAP_ANONYMOUS | MAP_JIT;
-    pthread_jit_write_protect_np(0); // JIT page must be writable while we fill it
+    if (nyxJitProtect) nyxJitProtect(0); // JIT page must be writable while we fill it
     void* tramp = mmap(nullptr, (size_t)ps, PROT_READ | PROT_WRITE | PROT_EXEC, mapFlags, -1, 0);
-    if (tramp == MAP_FAILED) { pthread_jit_write_protect_np(1); return false; }
+    if (tramp == MAP_FAILED) { if (nyxJitProtect) nyxJitProtect(1); return false; }
     unsigned char* t = static_cast<unsigned char*>(tramp);
     std::memcpy(t, reinterpret_cast<void*>(va), 16);
     uint64_t back = va + 16;
@@ -529,7 +532,7 @@ static bool NyxManualHook16(uint64_t va, void* hookFn, void** outOrig) {
     std::memcpy(t + 24, &back, 8);
     sys_icache_invalidate(tramp, 32);
     uintptr_t page = va & ~(uintptr_t)(ps - 1);
-    if (mprotect(reinterpret_cast<void*>(page), (size_t)ps, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) { pthread_jit_write_protect_np(1); return false; }
+    if (mprotect(reinterpret_cast<void*>(page), (size_t)ps, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) { if (nyxJitProtect) nyxJitProtect(1); return false; }
     // Freeze every other thread while the entry is patched: the manual
     // patch raced game threads inside GetAimRotation in the previous
     // build and crashed on the first shot. No suspension, no patch.
@@ -563,7 +566,7 @@ static bool NyxManualHook16(uint64_t va, void* hookFn, void** outOrig) {
         mach_port_deallocate(mach_task_self(), selfThread);
     }
     mprotect(reinterpret_cast<void*>(page), (size_t)ps, PROT_READ | PROT_EXEC);
-    pthread_jit_write_protect_np(1);
+    if (nyxJitProtect) nyxJitProtect(1);
     *outOrig = tramp;
     return true;
 }
