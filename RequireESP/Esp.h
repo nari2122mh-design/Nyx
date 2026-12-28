@@ -15,9 +15,8 @@
 #include <math.h>
 #include <string>
 #include <vector>
-#include <sys/mman.h>
-#include <unistd.h>
-#include <libkern/OSCacheControl.h>
+
+#import <substrate.h>
 
 #include "globals.h"
 #include "Offsets.hpp"
@@ -472,17 +471,14 @@ static void set_aim(void* player, Quaternion look) {
     if (player) OB56::call<void>(Offsets::set_aim,player,look,true);
 }
 
-// --- True-silent hook on Player.GetAimRotation (manual trampoline) -------
-// Same idea as the removed MSHookFunction version (binary analysis: the
-// weapon fire path calls GetAimRotation() and builds the outgoing fire
-// message from its yaw), but without libsubstrate: a 207MB sideloaded
-// UnityFramework may not resolve libsubstrate at launch, and the previous
-// build hung on a black screen at startup. This patch is also installed
-// lazily - only inside a match, only when Silent Aim actually fires -
-// never during game load. GetAimRotation's first 16 bytes (verified in
-// the binary) are plain prologue with no PC-relative instructions, so
-// copying them to a trampoline and overwriting the entry with
-// `ldr x16, #8; br x16; .quad hook` is safe.
+// --- True-silent hook on Player.GetAimRotation ---------------------------
+// Binary analysis: the weapon fire path calls GetAimRotation() and builds
+// the outgoing fire message (UDPClient.Send id 988) from its yaw.
+// Installed lazily by MSHookFunction - only inside a match, only when
+// Silent Aim actually fires - never during game load. (The manual
+// trampoline variant crashed on the first shot: it patched the entry
+// while other game threads were inside the function. MSHookFunction
+// patches safely.)
 struct NyxQuatRaw { float x, y, z, w; };
 using NyxGetAimRotationFn = NyxQuatRaw (*)(void* self, const void* methodInfo);
 static NyxGetAimRotationFn nyxOrigGetAimRotation = nullptr;
@@ -496,42 +492,16 @@ static NyxQuatRaw NyxHookGetAimRotation(void* self, const void* methodInfo) {
     }
     return nyxOrigGetAimRotation(self, methodInfo);
 }
-static bool NyxManualHook16(uint64_t va, void* hookFn, void** outOrig) {
-    if (!va || !hookFn || !outOrig) return false;
-    long ps = sysconf(_SC_PAGESIZE);
-    if (ps <= 0) ps = 4096;
-    void* tramp = mmap(nullptr, (size_t)ps, PROT_READ | PROT_WRITE | PROT_EXEC,
-                       MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (tramp == MAP_FAILED) return false;
-    unsigned char* t = static_cast<unsigned char*>(tramp);
-    std::memcpy(t, reinterpret_cast<void*>(va), 16);
-    uint64_t back = va + 16;
-    uint32_t* tw = reinterpret_cast<uint32_t*>(t + 16);
-    tw[0] = 0x58000050; // ldr x16, #8
-    tw[1] = 0xD61F0200; // br x16
-    std::memcpy(t + 24, &back, 8);
-    sys_icache_invalidate(tramp, 32);
-    uintptr_t page = va & ~(uintptr_t)(ps - 1);
-    if (mprotect(reinterpret_cast<void*>(page), (size_t)ps, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) return false;
-    unsigned char* dst = reinterpret_cast<unsigned char*>(va);
-    uint64_t hookAddr = reinterpret_cast<uint64_t>(hookFn);
-    std::memcpy(dst + 8, &hookAddr, 8);
-    uint32_t patch[2] = {0x58000050, 0xD61F0200};
-    std::memcpy(dst, patch, 8);
-    sys_icache_invalidate(reinterpret_cast<void*>(va), 16);
-    mprotect(reinterpret_cast<void*>(page), (size_t)ps, PROT_READ | PROT_EXEC);
-    *outOrig = tramp;
-    return true;
-}
 static void NyxTryInstallSilentHook() {
     if (nyxSilentHookInstalled) return;
     uint64_t addr = getRealOffset(Offsets::GetAimRotation);
     if (!addr) return;
-    void* orig = nullptr;
-    if (NyxManualHook16(addr, reinterpret_cast<void*>(NyxHookGetAimRotation), &orig)) {
-        nyxOrigGetAimRotation = reinterpret_cast<NyxGetAimRotationFn>(orig);
-        nyxSilentHookInstalled = true;
-    }
+    // MSHookFunction (not a manual trampoline): it suspends/patches safely
+    // while other game threads may be inside GetAimRotation. A manual
+    // memcpy patch raced those threads and crashed on the first shot.
+    MSHookFunction(reinterpret_cast<void*>(addr), reinterpret_cast<void*>(NyxHookGetAimRotation),
+                   reinterpret_cast<void**>(&nyxOrigGetAimRotation));
+    if (nyxOrigGetAimRotation) nyxSilentHookInstalled = true;
 }
 
 
