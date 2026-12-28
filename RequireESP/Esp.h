@@ -982,6 +982,15 @@ void AimbotRun() {
             afSavedValid = false;
         }
     }
+
+    if (SilentAim) {
+        // On-screen diagnostic so a single device test settles whether the
+        // hook installed at all (MSHookFunction resolvable in this process?)
+        // Top-left, under where ESP text normally starts.
+        const char* hookState = nyxSilentHookInstalled ? "SILENT HOOK ON" : "SILENT HOOK OFF";
+        ImU32 hookColor = nyxSilentHookInstalled ? IM_COL32(0, 255, 0, 255) : IM_COL32(255, 0, 0, 255);
+        drawList->AddText(ImVec2(16, 90), hookColor, hookState);
+    }
 }
 
 #endif
