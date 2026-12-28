@@ -19,7 +19,6 @@
 #include <unistd.h>
 #include <libkern/OSCacheControl.h>
 #include <mach/mach.h>
-#include <mach/mach_vm.h>
 #include <cerrno>
 #include <pthread.h>
 #include <dlfcn.h>
@@ -529,10 +528,10 @@ static bool NyxManualHook16(uint64_t va, void* hookFn, void** outOrig) {
     if (tramp == MAP_FAILED) {
         // Fallback allocation via Mach VM (some sideload environments deny
         // RWX mmap but allow vm_allocate/vm_protect).
-        mach_vm_address_t vmAddr = 0;
-        if (mach_vm_allocate(mach_task_self(), &vmAddr, (mach_vm_size_t)ps, VM_FLAGS_ANYWHERE) == KERN_SUCCESS &&
-            vm_protect(mach_task_self(), vmAddr, (mach_vm_size_t)ps, FALSE,
-                       VM_PROT_READ | VM_PROT_WRITE | VM_PROT_EXEC) == KERN_SUCCESS) {
+        vm_address_t vmAddr = 0;
+        if (vm_allocate(mach_task_self(), &vmAddr, (vm_size_t)ps, VM_FLAGS_ANYWHERE) == KERN_SUCCESS &&
+            vm_protect(mach_task_self(), vmAddr, (vm_size_t)ps, FALSE,
+                       VM_PROT_READ | VM_PROT_WRITE | VM_PROT_EXECUTE) == KERN_SUCCESS) {
             tramp = reinterpret_cast<void*>(vmAddr);
         } else {
             nyxHookFailStage = 1;
