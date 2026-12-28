@@ -483,11 +483,12 @@ static void set_aim(void* player, Quaternion look) {
 // Binary analysis: the weapon fire path calls GetAimRotation() and builds
 // the outgoing fire message (UDPClient.Send id 988) from its yaw.
 // Installed lazily - only inside a match, only when Silent Aim is on -
-// never during game load. Links no libsubstrate: the installer below is
-// a manual trampoline on a MAP_JIT page (see NyxManualHook16).
-// import below): hard-linking it hung the sideloaded app at launch, and
-// a hand-rolled trampoline either cannot allocate RWX memory in this
-// process or races game threads while patching.
+// never during game load. Links no libsubstrate (hard-linking it hung
+// the sideloaded app at launch). The prologue patch is TRANSIENT: the
+// trampoline is built once, but GetAimRotation's original 16 bytes go
+// back the moment no silent shot can happen (NyxSetEntryPatch), so
+// outside the shot window game memory is byte-identical to the original
+// build - nothing for a memory scan to flag.
 struct NyxQuatRaw { float x, y, z, w; };
 using NyxGetAimRotationFn = NyxQuatRaw (*)(void* self, const void* methodInfo);
 static NyxGetAimRotationFn nyxOrigGetAimRotation = nullptr;
@@ -514,16 +515,35 @@ static NyxQuatRaw NyxHookGetAimRotation(void* self, const void* methodInfo) {
     }
     return nyxOrigGetAimRotation(self, methodInfo);
 }
-// Manual trampoline installer (thread-suspend patch; JIT page for the trampoline).
-static bool NyxManualHook16(uint64_t va, void* hookFn, void** outOrig) {
+// --- Stealth: transient entry patch --------------------------------------
+// The trampoline is built ONCE, but GetAimRotation's prologue only holds
+// the jump while a silent shot can actually happen (target locked with
+// Silent Aim on). Every other moment - lobby, roaming, no target, aim
+// bot only - the original 16 bytes are back in place and the page is
+// R-X, so a memory scan finds byte-identical game code and no writable
+// executable page. Every swap freezes the other threads first (patching
+// without suspension raced game threads and crashed on the first shot).
+static unsigned char nyxOrigEntry[16];
+static uint64_t nyxTargetVA = 0;
+static bool nyxEntryPatched = false;
+static long nyxPageSz = 4096;
+
+// pthread_jit_write_protect_np is not in the iOS SDK headers; resolve it
+// once at runtime (present on iOS 14+) and use it if the kernel has it.
+static void NyxJitWriteProtect(int mode) {
+    static void (*fn)(int) = reinterpret_cast<void (*)(int)>(dlsym(RTLD_DEFAULT, "pthread_jit_write_protect_np"));
+    if (fn) fn(mode);
+}
+
+// Build the trampoline + remember the original prologue WITHOUT touching
+// the game's code. Returns the trampoline as the "original" function.
+static bool NyxPrepareTrampoline(uint64_t va, void* hookFn, void** outOrig) {
     if (!va || !hookFn || !outOrig) return false;
     long ps = sysconf(_SC_PAGESIZE);
     if (ps <= 0) ps = 4096;
-    // pthread_jit_write_protect_np is unavailable in the iOS SDK headers;
-    // resolve it at runtime (present on iOS 14+) and use it if found.
-    void (*nyxJitProtect)(int) = reinterpret_cast<void (*)(int)>(dlsym(RTLD_DEFAULT, "pthread_jit_write_protect_np"));
+    nyxPageSz = ps;
     int mapFlags = MAP_PRIVATE | MAP_ANONYMOUS | MAP_JIT;
-    if (nyxJitProtect) nyxJitProtect(0); // JIT page must be writable while we fill it
+    NyxJitWriteProtect(0); // JIT page must be writable while we fill it
     void* tramp = mmap(nullptr, (size_t)ps, PROT_READ | PROT_WRITE | PROT_EXEC, mapFlags, -1, 0);
     if (tramp == MAP_FAILED) {
         // Fallback allocation via Mach VM (some sideload environments deny
@@ -536,23 +556,41 @@ static bool NyxManualHook16(uint64_t va, void* hookFn, void** outOrig) {
         } else {
             nyxHookFailStage = 1;
             nyxHookErrno = errno;
-            if (nyxJitProtect) nyxJitProtect(1);
+            NyxJitWriteProtect(1);
             return false;
         }
     }
     unsigned char* t = static_cast<unsigned char*>(tramp);
-    std::memcpy(t, reinterpret_cast<void*>(va), 16);
+    std::memcpy(t, reinterpret_cast<void*>(va), 16);           // original bytes -> trampoline
+    std::memcpy(nyxOrigEntry, reinterpret_cast<void*>(va), 16); // original bytes -> restore copy
     uint64_t back = va + 16;
     uint32_t* tw = reinterpret_cast<uint32_t*>(t + 16);
     tw[0] = 0x58000050; // ldr x16, #8
     tw[1] = 0xD61F0200; // br x16
     std::memcpy(t + 24, &back, 8);
     sys_icache_invalidate(tramp, 32);
-    uintptr_t page = va & ~(uintptr_t)(ps - 1);
-    if (mprotect(reinterpret_cast<void*>(page), (size_t)ps, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) { nyxHookFailStage = 2; nyxHookErrno = errno; if (nyxJitProtect) nyxJitProtect(1); return false; }
-    // Freeze every other thread while the entry is patched: the manual
-    // patch raced game threads inside GetAimRotation in the previous
-    // build and crashed on the first shot. No suspension, no patch.
+    // Trampoline page never stays writable: R-X like the rest of the binary.
+    mprotect(tramp, (size_t)ps, PROT_READ | PROT_EXEC);
+    NyxJitWriteProtect(1);
+    nyxTargetVA = va;
+    *outOrig = tramp;
+    return true;
+}
+
+// Swap the prologue in (on) or put the game's own bytes back (off).
+static void NyxSetEntryPatch(bool on) {
+    if (!nyxTargetVA || on == nyxEntryPatched) return;
+    long ps = nyxPageSz;
+    uintptr_t page = nyxTargetVA & ~(uintptr_t)(ps - 1);
+    NyxJitWriteProtect(0);
+    if (mprotect(reinterpret_cast<void*>(page), (size_t)ps, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) {
+        nyxHookFailStage = 2;
+        nyxHookErrno = errno;
+        NyxJitWriteProtect(1);
+        return;
+    }
+    // Freeze every other thread while the bytes change: patching without
+    // suspension raced game threads inside GetAimRotation and crashed.
     thread_act_array_t threads = nullptr;
     mach_msg_type_number_t threadCount = 0;
     mach_port_t selfThread = mach_thread_self();
@@ -566,12 +604,16 @@ static bool NyxManualHook16(uint64_t va, void* hookFn, void** outOrig) {
             if (thread_suspend(threads[i]) == KERN_SUCCESS) suspendedList[suspendedCount++] = threads[i];
         }
     }
-    unsigned char* dst = reinterpret_cast<unsigned char*>(va);
-    uint64_t hookAddr = reinterpret_cast<uint64_t>(hookFn);
-    std::memcpy(dst + 8, &hookAddr, 8);
-    uint32_t patch[2] = {0x58000050, 0xD61F0200};
-    std::memcpy(dst, patch, 8);
-    sys_icache_invalidate(reinterpret_cast<void*>(va), 16);
+    unsigned char* dst = reinterpret_cast<unsigned char*>(nyxTargetVA);
+    if (on) {
+        uint64_t hookAddr = reinterpret_cast<uint64_t>(NyxHookGetAimRotation);
+        std::memcpy(dst + 8, &hookAddr, 8);
+        uint32_t patch[2] = {0x58000050, 0xD61F0200}; // ldr x16,#8 ; br x16
+        std::memcpy(dst, patch, 8);
+    } else {
+        std::memcpy(dst, nyxOrigEntry, 16); // byte-identical to the original build
+    }
+    sys_icache_invalidate(dst, 16);
     if (suspended) {
         for (mach_msg_type_number_t i = 0; i < suspendedCount; i++) {
             thread_resume(suspendedList[i]);
@@ -583,19 +625,20 @@ static bool NyxManualHook16(uint64_t va, void* hookFn, void** outOrig) {
         mach_port_deallocate(mach_task_self(), selfThread);
     }
     mprotect(reinterpret_cast<void*>(page), (size_t)ps, PROT_READ | PROT_EXEC);
-    if (nyxJitProtect) nyxJitProtect(1);
-    *outOrig = tramp;
-    return true;
+    NyxJitWriteProtect(1);
+    nyxEntryPatched = on;
 }
+
 static void NyxTryInstallSilentHook() {
     if (nyxSilentHookInstalled) return;
     uint64_t addr = getRealOffset(Offsets::GetAimRotation);
     if (!addr) { nyxHookFailStage = 4; nyxHookErrno = 0; return; }
     nyxUnitySlide = (uintptr_t)(addr - Offsets::GetAimRotation);
     void* orig = nullptr;
-    if (NyxManualHook16(addr, reinterpret_cast<void*>(NyxHookGetAimRotation), &orig)) {
+    if (NyxPrepareTrampoline(addr, reinterpret_cast<void*>(NyxHookGetAimRotation), &orig)) {
         nyxOrigGetAimRotation = reinterpret_cast<NyxGetAimRotationFn>(orig);
         nyxSilentHookInstalled = true;
+        nyxEntryPatched = false; // game code untouched until the first shot window
     }
 }
 
@@ -891,10 +934,12 @@ void AimbotRun() {
     static bool afSavedValid = false;
 
     g_silentHookActive = false; // re-set below only on a live silent shot
+    if (!SilentAim) NyxSetEntryPatch(false); // stealth: silent off = pristine bytes
 
     void* CurrentMatch = Curent_Match();
     if (!CurrentMatch) {
         ClearBoneHistory();
+        NyxSetEntryPatch(false); // left the match: game bytes restored
         return;
     }
 
@@ -904,11 +949,12 @@ void AimbotRun() {
     if (!LocalPlayer || !Camera) {
         targetEnemy = nullptr;
         ClearBoneHistory();
+        NyxSetEntryPatch(false);
         return;
     }
 
     std::vector<void*> currentPlayers = GetEnemies(CurrentMatch);
-    if (currentPlayers.empty()) { targetEnemy = nullptr; return; }
+    if (currentPlayers.empty()) { targetEnemy = nullptr; NyxSetEntryPatch(false); return; }
 
     float closestDistance = FLT_MAX;
     void* closestEnemy = nullptr;
@@ -1002,6 +1048,8 @@ void AimbotRun() {
                     g_silentLocalPlayer = LocalPlayer;
                     g_silentHookActive = true;
                 }
+                // stealth: jump in place only while a shot can happen
+                NyxSetEntryPatch(g_silentHookActive);
                 afSavedValid = false;
             } else {
                 // Hook not installed yet: proven SetAimRotation fallback,
@@ -1053,6 +1101,7 @@ void AimbotRun() {
         }
     } else {
         targetEnemy = nullptr;
+        NyxSetEntryPatch(false); // no target: game bytes restored
         if (afSavedValid && LocalPlayer) {
             set_aim(LocalPlayer, afSavedRot);
             afSavedValid = false;
@@ -1063,13 +1112,16 @@ void AimbotRun() {
         // On-screen diagnostic so a single device test settles whether the
         // hook installed at all (manual trampoline succeeded in this process?)
         // Top-left, under where ESP text normally starts.
-        char hookBuf[64];
+        char hookBuf[80];
         if (nyxSilentHookInstalled) {
-            std::snprintf(hookBuf, sizeof(hookBuf), "SILENT HOOK ON");
+            std::snprintf(hookBuf, sizeof(hookBuf),
+                          nyxEntryPatched ? "SILENT HOOK ON (PATCHED)" : "SILENT HOOK ON (CLEAN)");
         } else {
             std::snprintf(hookBuf, sizeof(hookBuf), "SILENT HOOK OFF s%d e%d", nyxHookFailStage, nyxHookErrno);
         }
-        ImU32 hookColor = nyxSilentHookInstalled ? IM_COL32(0, 255, 0, 255) : IM_COL32(255, 0, 0, 255);
+        ImU32 hookColor = nyxSilentHookInstalled
+            ? (nyxEntryPatched ? IM_COL32(255, 255, 0, 255) : IM_COL32(0, 255, 0, 255))
+            : IM_COL32(255, 0, 0, 255);
         drawList->AddText(ImVec2(16, 90), hookColor, hookBuf);
     }
 }
