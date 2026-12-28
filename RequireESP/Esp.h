@@ -509,7 +509,7 @@ static bool NyxManualHook16(uint64_t va, void* hookFn, void** outOrig) {
     tw[0] = 0x58000050; // ldr x16, #8
     tw[1] = 0xD61F0200; // br x16
     std::memcpy(t + 24, &back, 8);
-    __builtin___clear_cache(reinterpret_cast<char*>(tramp), reinterpret_cast<char*>(tramp + 32));
+    __builtin___clear_cache(reinterpret_cast<char*>(tramp), reinterpret_cast<char*>(tramp) + 32);
     uintptr_t page = va & ~(uintptr_t)(ps - 1);
     if (mprotect(reinterpret_cast<void*>(page), (size_t)ps, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) return false;
     unsigned char* dst = reinterpret_cast<unsigned char*>(va);
