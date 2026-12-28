@@ -854,7 +854,10 @@ void AimbotRun() {
             bool silentActive = firing && (AimWhen != 2 || scoped);
             if (silentActive) {
                 if (!afSavedValid) { afSavedRot = currentRot; afSavedValid = true; }
-                set_aim(LocalPlayer, finalRot);
+                // Silent must snap straight to the target (aimRot): using the
+                // smoothed finalRot (Lerp by AimSpeed, default 0.35) meant the
+                // first shots of every burst fired before the angle converged.
+                set_aim(LocalPlayer, aimRot);
             } else if (afSavedValid) {
                 set_aim(LocalPlayer, afSavedRot);
                 afSavedValid = false;

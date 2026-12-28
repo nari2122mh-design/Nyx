@@ -79,7 +79,7 @@ int ESPNameShadow = 0;
     // Fast Weapon Swap stays a one-shot action triggered from Panel.mm, not
     // a per-frame tick, so it isn't repeated here.
     if (enableESP) DrawEsp();
-    if (Aimbot || AutoFire) AimbotRun();
+    if (Aimbot || SilentAim || AutoFire) AimbotRun();
     MovementTick(io.DeltaTime);
     if (Fov) {
         // OUTLAWS: one continuous stroked circle instead of 48 rotating dashes.
