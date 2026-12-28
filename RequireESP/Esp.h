@@ -457,16 +457,16 @@ Quaternion GetRotationToLocation(Vector3 targetLocation, float y_bias, Vector3 m
     return Quaternion::LookRotation(direction, Vector3::Up());
 }
 
-// Back to `false`, as in the original MoniteOB56 project this was ported
-// from: with `true` (OUTLAWS change) the local aim visibly sticks to the
-// target's head like a normal aimbot - the exact thing Silent Aim is meant
-// to avoid. `false` is the original project's setting, so the fake angle
-// goes into the firing direction without rotating the visible aim. If
-// shots stop registering entirely with `false`, its meaning is the opposite
-// of this (server never told) and `true` + restore-after-shot is the
-// fallback - that needs a live test either way, the dump has no body.
+// Tested on device: `false` (MoniteOB56 original) still visually follows
+// the head, and side shots deal zero damage - the bool does not separate
+// visible aim from firing direction either way. `true` is what registered
+// HEAD hits in front-facing tests, so it stays. True silent (crosshair
+// stays put, bullet redirects) cannot be done through SetAimRotation at
+// all: it rotates the character aim, while the bullet in this build
+// follows the camera/crosshair ray. That needs hooking the actual
+// shoot/fire method, whose RVA is not in this project's offset reports.
 static void set_aim(void* player, Quaternion look) {
-    if (player) OB56::call<void>(Offsets::set_aim,player,look,false);
+    if (player) OB56::call<void>(Offsets::set_aim,player,look,true);
 }
 
 void* targetEnemy = nullptr;
