@@ -488,9 +488,20 @@ static bool nyxSilentHookInstalled = false;
 static bool g_silentHookActive = false;
 static Quaternion g_silentAimRot;
 static void* g_silentLocalPlayer = nullptr;
+static uintptr_t nyxUnitySlide = 0;
+// Returning the fake angle to EVERY caller is what made the visible gun
+// aim follow the head (animation/model code reads GetAimRotation too).
+// Only the weapon fire path may see it: HNNODKIJGAI.DDIGKFOLCGI
+// (RVA 0x60E91A8-0x60E9BE4 in dump.txt, identified by binary xref: it is
+// the caller that builds the outgoing fire message from this getter).
+// Everyone else gets the real angle, so nothing visibly moves.
 static NyxQuatRaw NyxHookGetAimRotation(void* self, const void* methodInfo) {
-    if (g_silentHookActive && self && self == g_silentLocalPlayer) {
-        return NyxQuatRaw{g_silentAimRot.x, g_silentAimRot.y, g_silentAimRot.z, g_silentAimRot.w};
+    if (g_silentHookActive && self && self == g_silentLocalPlayer && nyxUnitySlide) {
+        uintptr_t ret = reinterpret_cast<uintptr_t>(__builtin_return_address(0));
+        uintptr_t rva = ret - nyxUnitySlide;
+        if (rva >= 0x60E91A8 && rva < 0x60E9BE4) {
+            return NyxQuatRaw{g_silentAimRot.x, g_silentAimRot.y, g_silentAimRot.z, g_silentAimRot.w};
+        }
     }
     return nyxOrigGetAimRotation(self, methodInfo);
 }
@@ -554,6 +565,7 @@ static void NyxTryInstallSilentHook() {
     if (nyxSilentHookInstalled) return;
     uint64_t addr = getRealOffset(Offsets::GetAimRotation);
     if (!addr) return;
+    nyxUnitySlide = (uintptr_t)(addr - Offsets::GetAimRotation);
     void* orig = nullptr;
     if (NyxManualHook16(addr, reinterpret_cast<void*>(NyxHookGetAimRotation), &orig)) {
         nyxOrigGetAimRotation = reinterpret_cast<NyxGetAimRotationFn>(orig);
@@ -951,32 +963,34 @@ void AimbotRun() {
             // the fake angle must be there for the shot, but must NOT stay
             // applied while merely locked on - holding it is what made the
             // visible aim stick to the head like a normal aimbot.
-            static int afHoldFrames = 0;
-            if (firing) afHoldFrames = 3;
-            else if (afHoldFrames > 0) afHoldFrames--;
-            bool silentActive = (firing || afHoldFrames > 0) && (AimWhen != 2 || scoped);
-            if (silentActive) {
-                // Snap straight to the target (aimRot), not the smoothed
-                // finalRot (Lerp by AimSpeed, default 0.35): smoothing meant
-                // the first shots of every burst fired before converging.
-                // Preferred path: the manual GetAimRotation hook (installed
-                // only here, in-match, on first silent fire - never at
-                // game load), which redirects the fire computation without
-                // driving the visible aim. Fallback if the hook could not
-                // be installed yet: the proven SetAimRotation path.
-                NyxTryInstallSilentHook();
-                if (nyxSilentHookInstalled) {
+            NyxTryInstallSilentHook();
+            if (nyxSilentHookInstalled) {
+                // Caller-filtered hook: only the fire path (see hook above)
+                // ever reads the fake angle, and only while a target is
+                // locked - independent of the firing flag, so there is no
+                // race with the game's update order (the old firing-gated
+                // version alternated red/yellow hits depending on which
+                // frame the shot landed in). AimBot toggle stays untouched.
+                if (AimWhen != 2 || scoped) {
                     g_silentAimRot = aimRot;
                     g_silentLocalPlayer = LocalPlayer;
                     g_silentHookActive = true;
-                    afSavedValid = false;
-                } else {
+                }
+                afSavedValid = false;
+            } else {
+                // Hook not installed yet: proven SetAimRotation fallback,
+                // only while firing (+3 frame hold for tap shots).
+                static int afHoldFrames = 0;
+                if (firing) afHoldFrames = 3;
+                else if (afHoldFrames > 0) afHoldFrames--;
+                bool silentActive = (firing || afHoldFrames > 0) && (AimWhen != 2 || scoped);
+                if (silentActive) {
                     if (!afSavedValid) { afSavedRot = currentRot; afSavedValid = true; }
                     set_aim(LocalPlayer, aimRot);
+                } else if (afSavedValid) {
+                    set_aim(LocalPlayer, afSavedRot);
+                    afSavedValid = false;
                 }
-            } else if (afSavedValid) {
-                set_aim(LocalPlayer, afSavedRot);
-                afSavedValid = false;
             }
         } else if (Aimbot && (AimWhen == 0 || (AimWhen == 1 && firing) || (AimWhen == 2 && scoped))) {
             set_aim(LocalPlayer, finalRot);
