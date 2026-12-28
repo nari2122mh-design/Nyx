@@ -17,6 +17,7 @@
 #include <vector>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <libkern/OSCacheControl.h>
 
 #include "globals.h"
 #include "Offsets.hpp"
@@ -509,7 +510,7 @@ static bool NyxManualHook16(uint64_t va, void* hookFn, void** outOrig) {
     tw[0] = 0x58000050; // ldr x16, #8
     tw[1] = 0xD61F0200; // br x16
     std::memcpy(t + 24, &back, 8);
-    __builtin___clear_cache(reinterpret_cast<char*>(tramp), reinterpret_cast<char*>(tramp) + 32);
+    sys_icache_invalidate(tramp, 32);
     uintptr_t page = va & ~(uintptr_t)(ps - 1);
     if (mprotect(reinterpret_cast<void*>(page), (size_t)ps, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) return false;
     unsigned char* dst = reinterpret_cast<unsigned char*>(va);
@@ -517,7 +518,7 @@ static bool NyxManualHook16(uint64_t va, void* hookFn, void** outOrig) {
     std::memcpy(dst + 8, &hookAddr, 8);
     uint32_t patch[2] = {0x58000050, 0xD61F0200};
     std::memcpy(dst, patch, 8);
-    __builtin___clear_cache(reinterpret_cast<char*>(va), reinterpret_cast<char*>(va + 16));
+    sys_icache_invalidate(reinterpret_cast<void*>(va), 16);
     mprotect(reinterpret_cast<void*>(page), (size_t)ps, PROT_READ | PROT_EXEC);
     *outOrig = tramp;
     return true;
