@@ -16,8 +16,6 @@
 #include <string>
 #include <vector>
 
-#import <substrate.h>
-
 #include "globals.h"
 #include "Offsets.hpp"
 #include "ManagedCall.h"
@@ -471,36 +469,6 @@ static void set_aim(void* player, Quaternion look) {
     if (player) OB56::call<void>(Offsets::set_aim,player,look,true);
 }
 
-// --- True-silent hook on Player.GetAimRotation (RVA from dump.txt) -------
-// Binary analysis of the OB56 UnityFramework: the weapon fire path
-// (HNNODKIJGAI.DDIGKFOLCGI, dump line 1340726 area) calls GetAimRotation()
-// and builds the outgoing fire message (UDPClient.Send id 988) from its
-// yaw. Returning the target angle here - only for the local player, only
-// while Silent Aim is firing - redirects that computation without ever
-// calling SetAimRotation: camera/crosshair stay where the user put them
-// and the character aim is not driven around. Plain POD return type so
-// the Quaternion comes back in s0-s3 exactly as IL2CPP emits it.
-struct NyxQuatRaw { float x, y, z, w; };
-using NyxGetAimRotationFn = NyxQuatRaw (*)(void* self, const void* methodInfo);
-static NyxGetAimRotationFn nyxOrigGetAimRotation = nullptr;
-static bool nyxSilentHookInstalled = false;
-static bool g_silentHookActive = false;
-static Quaternion g_silentAimRot;
-static void* g_silentLocalPlayer = nullptr;
-static NyxQuatRaw NyxHookGetAimRotation(void* self, const void* methodInfo) {
-    if (g_silentHookActive && self && self == g_silentLocalPlayer) {
-        return NyxQuatRaw{g_silentAimRot.x, g_silentAimRot.y, g_silentAimRot.z, g_silentAimRot.w};
-    }
-    return nyxOrigGetAimRotation(self, methodInfo);
-}
-static void NyxTryInstallSilentHook() {
-    if (nyxSilentHookInstalled) return;
-    uint64_t addr = getRealOffset(Offsets::GetAimRotation);
-    if (!addr) return;
-    MSHookFunction(reinterpret_cast<void*>(addr), reinterpret_cast<void*>(NyxHookGetAimRotation),
-                   reinterpret_cast<void**>(&nyxOrigGetAimRotation));
-    if (nyxOrigGetAimRotation) nyxSilentHookInstalled = true;
-}
 
 void* targetEnemy = nullptr;
 static float lastTargetChangeTime = 0.0f;
@@ -792,9 +760,6 @@ void AimbotRun() {
     static Quaternion afSavedRot;
     static bool afSavedValid = false;
 
-    NyxTryInstallSilentHook();
-    g_silentHookActive = false;
-
     void* CurrentMatch = Curent_Match();
     if (!CurrentMatch) {
         ClearBoneHistory();
@@ -897,15 +862,15 @@ void AimbotRun() {
             else if (afHoldFrames > 0) afHoldFrames--;
             bool silentActive = (firing || afHoldFrames > 0) && (AimWhen != 2 || scoped);
             if (silentActive) {
-                // No SetAimRotation here any more: hand the fake angle to
-                // the GetAimRotation hook below instead, so the visible
-                // aim/camera are never driven onto the head. The hook
-                // returns aimRot only for the local player while this
-                // flag is set (cleared at the top of every AimbotRun).
-                g_silentAimRot = aimRot;
-                g_silentLocalPlayer = LocalPlayer;
-                g_silentHookActive = true;
-                afSavedValid = false;
+                if (!afSavedValid) { afSavedRot = currentRot; afSavedValid = true; }
+                // Snap straight to the target (aimRot), not the smoothed
+                // finalRot (Lerp by AimSpeed, default 0.35): smoothing meant
+                // the first shots of every burst fired before converging.
+                // (The GetAimRotation inline-hook variant of this was
+                // removed: patching the function's code in memory got the
+                // player kicked on match entry - anti-cheat integrity
+                // check. SetAimRotation-only is the proven-safe path.)
+                set_aim(LocalPlayer, aimRot);
             } else if (afSavedValid) {
                 set_aim(LocalPlayer, afSavedRot);
                 afSavedValid = false;
