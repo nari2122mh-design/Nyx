@@ -851,12 +851,19 @@ void AimbotRun() {
         // on) always wins, since both would otherwise fight over the same
         // SetAimRotation call every frame.
         if (SilentAim) {
-            bool silentActive = firing && (AimWhen != 2 || scoped);
-            if (silentActive) {
+            // Apply the fake angle as soon as a target is locked, NOT only
+            // while firing: the applied rotation needs time to reach the
+            // server / for the character to turn before the first bullet
+            // leaves. Gating on `firing` made side targets miss the head -
+            // the yaw delta is large there, so the shot was already gone
+            // before the angle arrived (and every tap re-started the turn
+            // because the real angle was restored between bursts).
+            bool silentReady = (AimWhen != 2 || scoped);
+            if (silentReady) {
                 if (!afSavedValid) { afSavedRot = currentRot; afSavedValid = true; }
-                // Silent must snap straight to the target (aimRot): using the
-                // smoothed finalRot (Lerp by AimSpeed, default 0.35) meant the
-                // first shots of every burst fired before the angle converged.
+                // Snap straight to the target (aimRot), not the smoothed
+                // finalRot (Lerp by AimSpeed, default 0.35): smoothing meant
+                // the first shots of every burst fired before converging.
                 set_aim(LocalPlayer, aimRot);
             } else if (afSavedValid) {
                 set_aim(LocalPlayer, afSavedRot);
@@ -866,7 +873,10 @@ void AimbotRun() {
             set_aim(LocalPlayer, finalRot);
             afSavedValid = false;
         } else {
-            afSavedValid = false;
+            if (afSavedValid) {
+                set_aim(LocalPlayer, afSavedRot);
+                afSavedValid = false;
+            }
         }
 
         if (AutoFire) {
