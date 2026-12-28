@@ -80,6 +80,7 @@ int ESPNameShadow = 0;
     // a per-frame tick, so it isn't repeated here.
     if (enableESP) DrawEsp();
     if (Aimbot || SilentAim || AutoFire) AimbotRun();
+    else g_silentHookActive = false; // all off: never leave the fake angle live
     MovementTick(io.DeltaTime);
     if (Fov) {
         // OUTLAWS: one continuous stroked circle instead of 48 rotating dashes.
