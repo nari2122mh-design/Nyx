@@ -15,6 +15,7 @@
 #include <math.h>
 #include <string>
 #include <vector>
+#include <dlfcn.h>
 
 #include "globals.h"
 #include "Offsets.hpp"
@@ -473,7 +474,8 @@ static void set_aim(void* player, Quaternion look) {
 // Binary analysis: the weapon fire path calls GetAimRotation() and builds
 // the outgoing fire message (UDPClient.Send id 988) from its yaw.
 // Installed lazily - only inside a match, only when Silent Aim is on -
-// never during game load. Links no libsubstrate (weak MSHookFunction
+// never during game load. Links no libsubstrate (MSHookFunction is
+// resolved with dlsym at runtime instead - see installer below)
 // import below): hard-linking it hung the sideloaded app at launch, and
 // a hand-rolled trampoline either cannot allocate RWX memory in this
 // process or races game threads while patching.
@@ -505,15 +507,19 @@ static NyxQuatRaw NyxHookGetAimRotation(void* self, const void* methodInfo) {
 // loaded in the process (jailbreak tweak injectors / sideload bundles).
 // No LC_LOAD_DYLIB on libsubstrate, so launch can never hang on a missing
 // library; if it does not resolve, the SetAimRotation fallback is used.
-extern "C" __attribute__((weak)) void MSHookFunction(void* target, void* replace, void** result);
+using NyxMSHookFn = void (*)(void* target, void* replace, void** result);
 static void NyxTryInstallSilentHook() {
     if (nyxSilentHookInstalled) return;
-    if (!MSHookFunction) return;
+    // Resolved at runtime, not linked: no libsubstrate LC_LOAD_DYLIB, so
+    // launch can never hang on a missing library in a sideloaded app.
+    // (Mach-O weak_import did not link either - undefined symbol error.)
+    static NyxMSHookFn msHook = reinterpret_cast<NyxMSHookFn>(dlsym(RTLD_DEFAULT, "MSHookFunction"));
+    if (!msHook) return;
     uint64_t addr = getRealOffset(Offsets::GetAimRotation);
     if (!addr) return;
     nyxUnitySlide = (uintptr_t)(addr - Offsets::GetAimRotation);
-    MSHookFunction(reinterpret_cast<void*>(addr), reinterpret_cast<void*>(NyxHookGetAimRotation),
-                   reinterpret_cast<void**>(&nyxOrigGetAimRotation));
+    msHook(reinterpret_cast<void*>(addr), reinterpret_cast<void*>(NyxHookGetAimRotation),
+           reinterpret_cast<void**>(&nyxOrigGetAimRotation));
     if (nyxOrigGetAimRotation) nyxSilentHookInstalled = true;
 }
 
